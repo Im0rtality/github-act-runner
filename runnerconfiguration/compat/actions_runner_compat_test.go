@@ -90,3 +90,23 @@ func TestMarshalDotnetBoolean(t *testing.T) {
 		})
 	}
 }
+
+func TestToRunnerInstanceBooleanProperties(t *testing.T) {
+	// actions/runner writes .runner and .credentials values as strings ("True").
+	files := JITConfigFileAccess{
+		".runner": []byte(`{"AgentId":"1","AgentName":"runner","PoolId":"1","ServerUrl":"https://example.com/",` +
+			`"ServerUrlV2":"https://broker.example.com/","UseV2Flow":"True","Ephemeral":"True","DisableUpdate":"False"}`),
+		".credentials": []byte(`{"Scheme":"OAuth","Data":{"ClientId":"client","AuthorizationUrl":"https://example.com/token",` +
+			`"RequireFipsCryptography":"True"}}`),
+		".credentials_rsaparams": []byte(`{}`),
+	}
+	instance, err := ToRunnerInstance(files)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	for _, name := range []string{"UseV2Flow", "RequireFipsCryptography"} {
+		if v, ok := instance.Agent.Properties.LookupBool(name); !ok || !v {
+			t.Errorf("Expected %s to be looked up as true, got %v (found %v)", name, v, ok)
+		}
+	}
+}

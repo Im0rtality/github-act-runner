@@ -169,13 +169,13 @@ func ToRunnerInstance(fileAccess ConfigFileAccess) (*runnerconfiguration.RunnerI
 	if agent.UseV2Flow {
 		props["UseV2Flow"] = protocol.PropertyValue{
 			Type:  "System.Boolean",
-			Value: agent.UseV2Flow,
+			Value: bool(agent.UseV2Flow),
 		}
 	}
 	if credentials.Data.RequireFipsCryptography {
 		props["RequireFipsCryptography"] = protocol.PropertyValue{
 			Type:  "System.Boolean",
-			Value: credentials.Data.RequireFipsCryptography,
+			Value: bool(credentials.Data.RequireFipsCryptography),
 		}
 	}
 
