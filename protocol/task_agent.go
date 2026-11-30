@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
@@ -122,14 +122,16 @@ func (taskAgent *TaskAgent) Authorize(c *http.Client, key interface{}) (*VssOAut
 	if requireFipsCryptography && hasRequireFipsCryptography || serverV2URL != "" {
 		method = jwt.SigningMethodPS256
 	}
-	token2 := jwt.NewWithClaims(method, jwt.StandardClaims{
-		Subject:   taskAgent.Authorization.ClientID,
-		Issuer:    taskAgent.Authorization.ClientID,
-		Id:        uuid.New().String(),
-		Audience:  taskAgent.Authorization.AuthorizationURL,
-		NotBefore: now.Unix(),
-		IssuedAt:  now.Unix(),
-		ExpiresAt: now.Add(jwtExpiration).Unix(),
+	// The same claims as jwt v3's StandardClaims sent; MapClaims keeps aud a single string
+	// (RegisteredClaims would send a one-element array).
+	token2 := jwt.NewWithClaims(method, jwt.MapClaims{
+		"sub": taskAgent.Authorization.ClientID,
+		"iss": taskAgent.Authorization.ClientID,
+		"jti": uuid.New().String(),
+		"aud": taskAgent.Authorization.AuthorizationURL,
+		"nbf": now.Unix(),
+		"iat": now.Unix(),
+		"exp": now.Add(jwtExpiration).Unix(),
 	})
 	stkn, err := token2.SignedString(key)
 	if err != nil {
