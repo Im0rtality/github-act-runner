@@ -25,7 +25,9 @@ jobs:
       id-token: write
       attestations: write
       contents: read
-    runs-on: ubuntu-latest
+    # runnerpool (self-hosted). Android legs need x64: the Android NDK ships its clang toolchain for
+    # linux-x86_64 hosts only. Every other leg cross-compiles with CGO off and runs on any architecture.
+    runs-on: ${{ matrix.GOOS == 'android' && fromJSON('["self-hosted", "linux", "x64"]') || fromJSON('["self-hosted", "linux"]') }}
     strategy:
       # 
       fail-fast: false
@@ -78,16 +80,29 @@ jobs:
       CGO_ENABLED: 0 # Only android should build with cgo
     steps:
     - uses: &checkout actions/checkout@v4
+    # runnerpool job caches (Go module and build caches, and the runner tool cache with the Go
+    # toolchain and the Android NDK). Before every setup-* step; does nothing on other runners.
+    - &jobcache
+      uses: Im0rtality/runnerpool/actions/cache@v0.39.0
+      with:
+        presets: go
     - &setupgo
       name: Setup Go
       uses: actions/setup-go@v5
       with:
         go-version: "${{ matrix.GOVERSION || vars.GOVERSION || '^1.16.0' }}"
         cache: false
+    # ubuntu-latest has the Android NDK preinstalled ($ANDROID_NDK); the self-hosted runner image does not.
+    - name: Install Android NDK
+      id: ndk
+      if: matrix.GOOS == 'android'
+      uses: nttld/setup-ndk@v1
+      with:
+        ndk-version: r27c
+        add-to-path: false
     - name: Setup cgo ndk
       if: matrix.GOOS == 'android'
       run: |
-        export TOOLCHAIN=$ANDROID_NDK/toolchains/llvm/prebuilt/darwin-x86_64
         export TOOLCHAIN=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64
         # Set this to your minSdkVersion.
         export API=21
@@ -102,6 +117,7 @@ jobs:
         echo "CGO_ENABLED=1" >> $GITHUB_ENV
       env:
         TARGET: ${{ matrix.TARGET }}
+        ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
     - name: Build
       run: |
         go build -ldflags "-X main.version=${{ github.event.inputs.version || format('{0}-dev-{1}', env.RUNNER_DEV_VERSION, github.sha) }}" -o github-act-runner-${{matrix.GOOS}}-${{matrix.GOARCH}}${{matrix.GOARM}}${{matrix.suffix}}
@@ -120,6 +136,7 @@ jobs:
     - name: Package zip
       if: ${{ github.event.inputs.skip-packaging != 'true' && matrix.GOOS == 'windows' }}
       run: |
+        command -v zip >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zip; }
         cp compat/*.cmd output/
         cd output
         zip ../binary-${{matrix.GOOS}}-${{matrix.GOARCH}}${{matrix.GOARM}}.zip ./*
@@ -151,7 +168,7 @@ jobs:
           binary-${{matrix.GOOS}}-${{matrix.GOARCH}}${{matrix.GOARM}}.*
   create-vendor-archive:
     name: Create Archive with all dependencies
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     permissions: *permissions
     strategy:
       matrix:
@@ -161,6 +178,7 @@ jobs:
     - uses: *checkout
       with:
         path: github-act-runner-full-src
+    - *jobcache
     - *setupgo
     - name: Run go mod vendor for each target
       uses: actions/github-script@v7
@@ -177,6 +195,7 @@ jobs:
           }
     - name: Package
       run: |
+        command -v zip >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zip; }
         zip -r ../github-act-runner-full-src.zip . -x ".git/*"
         tar --exclude=.git -czvf ../github-act-runner-full-src.tar.gz .
       working-directory: github-act-runner-full-src
@@ -208,7 +227,7 @@ jobs:
 #######################################
   publish-to-github:
     name: deploy to github
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     needs:
     - build
     - create-vendor-archive
@@ -246,7 +265,7 @@ jobs:
 #########################################
   build-and-publish-to-deb-repo:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     name: build and deploy to deb repo
     if: ${{ github.event.inputs.skip-packaging != 'true' }}
     env:
@@ -298,26 +317,42 @@ jobs:
   
   run-tests:
     needs: build
-    runs-on: ubuntu-latest
+    # Any architecture: runner.server and the github-act-runner bundle are picked for the runner's.
+    runs-on: [self-hosted, linux]
     if: ${{ github.event.inputs.skip-packaging != 'true' }}
     steps:
     - uses: actions/checkout@v4
+    # Caches the runner tool cache (node from setup-node below).
+    - *jobcache
+    # ubuntu-latest has node on PATH; act (inside github-act-runner) runs the test workflows' JS
+    # actions with the host's node, and the self-hosted runner image has none on PATH.
+    - uses: actions/setup-node@v5
+      with:
+        node-version: 20
+        package-manager-cache: false
+    - name: Select architecture
+      run: |
+        case "$RUNNER_ARCH" in
+          X64) echo "RID=x64" >> "$GITHUB_ENV"; echo "BUNDLE_ARCH=amd64" >> "$GITHUB_ENV" ;;
+          ARM64) echo "RID=arm64" >> "$GITHUB_ENV"; echo "BUNDLE_ARCH=arm64" >> "$GITHUB_ENV" ;;
+          *) echo "unsupported runner architecture: $RUNNER_ARCH" >&2; exit 1 ;;
+        esac
     - name: Prepare actions-runner
       run: |
         # Create a folder
         mkdir actions-runner && cd actions-runner
         # Download the latest runner package
-        curl -O -L https://github.com/ChristopherHX/runner.server/releases/download/v${{env.RUNNER_SERVER_VERSION}}/runner.server-linux-x64.tar.gz
+        curl -O -L "https://github.com/ChristopherHX/runner.server/releases/download/v${{ env.RUNNER_SERVER_VERSION }}/runner.server-linux-${RID}.tar.gz"
         # Extract the installer
-        tar xzf "runner.server-linux-x64.tar.gz"
+        tar xzf "runner.server-linux-${RID}.tar.gz"
     - name: Download Artifact
       uses: actions/download-artifact@v4
       with:
-        name: bundle-linux-amd64
+        name: bundle-linux-${{ env.BUNDLE_ARCH }}
         path: runner
     - name: Unpack Artifact
       run: |
-        tar xzf ./binary-linux-amd64.tar.gz
+        tar xzf "./binary-linux-${BUNDLE_ARCH}.tar.gz"
       working-directory: runner
     - name: Run Tests
       run: |
@@ -356,5 +391,5 @@ jobs:
       if: ${{always()}}
       uses: actions/upload-artifact@v4
       with:
-        name: test-results-linux-amd64
+        name: test-results-linux-${{ env.BUNDLE_ARCH }}
         path: 'logs.tar.gz'

@@ -6,7 +6,7 @@ on:
 jobs:
   exec-runner:
     if: vars.RUNNER_REGRESSION_TEST == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     timeout-minutes: 10
     steps:
     - name: Install Runner
@@ -40,7 +40,7 @@ jobs:
     - exec-runner
     - regression-test
     if: failure()
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     steps:
     - uses: actions/github-script@v7
       with:

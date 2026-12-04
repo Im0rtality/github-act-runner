@@ -9,26 +9,27 @@ on:
 jobs:
   lint:
     name: Lint
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
 
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
 
+    # runnerpool job caches: Go module and build caches, golangci-lint's cache and the runner tool
+    # cache (the Go toolchain). Before setup-go; does nothing on other runners.
+    - name: Job caches
+      uses: Im0rtality/runnerpool/actions/cache@v0.39.0
+      with:
+        presets: go
+        env: |
+          GOLANGCI_LINT_CACHE=golangci-lint
+
     - name: Set up Go
       uses: actions/setup-go@v5
       with:
         go-version: '1.21'
-
-    - name: Cache Go modules
-      uses: actions/cache@v4
-      with:
-        path: |
-          ~/.cache/go-build
-          ~/go/pkg/mod
-        key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-        restore-keys: |
-          ${{ runner.os }}-go-
+        # The job caches above keep the caches on the node; GitHub's cache would download them.
+        cache: false
 
     - name: Download dependencies
       run: go mod download
@@ -38,3 +39,4 @@ jobs:
       with:
         version: latest
         args: --timeout=5m
+        skip-cache: true
